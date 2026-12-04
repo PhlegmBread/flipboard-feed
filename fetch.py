@@ -392,8 +392,10 @@ def main():
 		sales7 = sum((r[11] if len(r) > 11 else r[4]) for r in rows)
 		sales_day = round(sales7 * 24 / span, 1) if hours7 else -1
 		# Spread: in how many hourly snapshots, and on how many days, buyers were seen (one burst = 1 hour).
-		sale_hours = sum((r[12] if len(r) > 12 else (1 if r[11] else 0)) for r in rows)
-		sale_days = sum(1 for r in rows if (r[11] if len(r) > 11 else r[4]))
+		def sales_of(r):
+			return r[11] if len(r) > 11 else r[4]
+		sale_hours = sum((r[12] if len(r) > 12 else (1 if sales_of(r) else 0)) for r in rows)
+		sale_days = sum(1 for r in rows if sales_of(r))
 		sp = sorted(e[1] for e in hist.get("sp", {}).get(str(item), []))
 		med_sale = sp[len(sp) // 2] if sp else -1
 		reg = sorted(region.get(item, []))
