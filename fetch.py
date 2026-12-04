@@ -165,7 +165,7 @@ def diff(prev, cur):
 	def row(item):
 		r = out.get(item)
 		if r is None:
-			r = out[item] = [0, 0, 0, 0, 0, 0]
+			r = out[item] = [0, 0, 0, 0, 0, 0, []]  # [6]: price each of every separate sale
 		return r
 
 	for (item, var), ls in groups.items():
@@ -181,6 +181,7 @@ def diff(prev, cur):
 					r[0] += q - now[3]
 					r[1] += (q - now[3]) * price
 					r[5] += 1
+					r[6].append(price)
 				continue
 			at_bottom = cheapest_survivor is None or cheapest_survivor >= price * SAME_PRICE
 			if at_bottom and tl >= CANT_EXPIRE:
@@ -206,6 +207,7 @@ def diff(prev, cur):
 				r[0] += take
 				r[1] += take * price
 				r[5] += 1
+				r[6].append(price)
 				left -= take
 			if reposted:
 				r[3] += min(reposted, sum(q for _, q in candidates))
@@ -300,16 +302,18 @@ def main():
 				os.remove(os.path.join(adir, f"{old}.json.gz"))
 
 		# Daily rows: [day, market sum, samples, lowest min, sold, sold copper, expired, cancelled, new, qty sum,
-		#              min sum, sales (separate purchases)]
+		#              min sum, sales (separate purchases), sale hours (hourly snapshots with at least one sale)]
 		def day_row(item):
 			rows = hist["items"].setdefault(str(item), [])
 			if not rows or rows[-1][0] != day:
-				rows.append([day, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+				rows.append([day, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
 			r = rows[-1]
 			if len(r) < 11:
 				r.append(r[1])  # rows written before min sum was kept: the market sum stands in
 			if len(r) < 12:
 				r.append(r[4])  # before sales were counted apart from units: units stand in
+			if len(r) < 13:
+				r.append(1 if r[11] else 0)  # before sale hours were kept: assume one burst (the cautious guess)
 			return r
 		items = hist["items"]
 		for item, (mn, mkt, q, n) in stats.items():
@@ -324,6 +328,13 @@ def main():
 			for i in range(5):
 				r[4 + i] += m[i]
 			r[11] += m[5]
+			if m[5]:
+				r[12] += 1
+				# What each separate buyer paid (last 7 days, newest 30): the price most buyers pay, and how many
+				# would pay a given price, instead of one average a single big sale can drag.
+				sp = hist.setdefault("sp", {}).setdefault(str(item), [])
+				sp.extend([snap, p] for p in m[6])
+				del sp[:-30]
 		# The lowest price each hour for the last 6 hours: FlipBoard's "price is falling right now" check.
 		recent["mins"] = [s for s in recent.get("mins", []) if snap - 6 * 3600 - 600 < s[0] < snap]
 		recent["mins"].append([snap, {str(k): s[0] for k, s in stats.items()}])
@@ -333,6 +344,11 @@ def main():
 			if not items[k]:
 				del items[k]
 		hist["hours"] = {d: h for d, h in hist["hours"].items() if int(d) > cutoff}
+		sp_all = hist.setdefault("sp", {})
+		for k in list(sp_all):
+			sp_all[k] = [e for e in sp_all[k] if e[0] > snap - 7 * 86400]
+			if not sp_all[k]:
+				del sp_all[k]
 		recent["snaps"] = [s for s in recent["snaps"] if snap - 86400 < s[0] < snap]
 		recent["snaps"].append([snap, {str(k): m[0] for k, m in moves.items() if m[0]}])
 		save_json(hist_path, hist)
@@ -365,19 +381,27 @@ def main():
 		avgq = int(sum(r[9] / r[2] for r in mrows) / len(mrows)) if mrows else q
 		hours7 = sum(hist["hours"].get(str(r[0]), 0) for r in rows) or 0
 		sold7, val7, exp7, new7 = (sum(r[i] for r in rows) for i in (4, 5, 6, 8))
-		per_day = round(sold7 * 24 / hours7) if hours7 else -1
-		new_day = round(new7 * 24 / hours7) if hours7 else -1
+		# Rates a day never scale up a short watch: under 24 hours watched counts as 24 (5 sales seen in 4 hours is
+		# "5 a day", not "30 a day"; one burst of buyers is not steady demand).
+		span = max(hours7, 24)
+		per_day = round(sold7 * 24 / span) if hours7 else -1
+		new_day = round(new7 * 24 / span) if hours7 else -1
 		paid = val7 // sold7 if sold7 else -1
 		outcomes = sold7 + exp7
 		chance = round(100 * (sold7 + PRIOR_WEIGHT * house_chance) / (outcomes + PRIOR_WEIGHT)) if hours7 else -1
 		sales7 = sum((r[11] if len(r) > 11 else r[4]) for r in rows)
-		sales_day = round(sales7 * 24 / hours7, 1) if hours7 else -1
+		sales_day = round(sales7 * 24 / span, 1) if hours7 else -1
+		# Spread: in how many hourly snapshots, and on how many days, buyers were seen (one burst = 1 hour).
+		sale_hours = sum((r[12] if len(r) > 12 else (1 if r[11] else 0)) for r in rows)
+		sale_days = sum(1 for r in rows if (r[11] if len(r) > 11 else r[4]))
+		sp = sorted(e[1] for e in hist.get("sp", {}).get(str(item), []))
+		med_sale = sp[len(sp) // 2] if sp else -1
 		reg = sorted(region.get(item, []))
 		reg_price = reg[len(reg) // 2] if reg else -1
 		nm = neutral_stats.get(item)
 		lines.append(f'[{item}]="{mn}:{mkt}:{q}:{n}:{sold24.get(str(item), 0)}:{avg7}:{per_day}:{len(mrows)}:'
 			f'{paid}:{chance}:{new_day}:{reg_price}:{nm[0] if nm else -1}:{nm[2] if nm else 0}:{avgq}:'
-			f'{outcomes}:{sales_day}:{hours7}",')
+			f'{outcomes}:{sales_day}:{hours7}:{sale_hours}:{sale_days}:{med_sale}",')
 	hours_total = sum(hist["hours"].values())
 	addon = os.path.join(out_dir, "FlipBoardData")
 	os.makedirs(addon, exist_ok=True)
@@ -389,7 +413,10 @@ def main():
 	with open(tmp, "w", encoding="utf-8", newline="\n") as f:
 		f.write("-- Written by FlipBoardFeed (fetch.py). Do not edit: it is replaced every hour.\n")
 		f.write("-- Each item: min:market:qty:listings:sold24h:avg7:soldPerDay:days:paid7:sellChance:newPerDay:"
-			"region:neutralMin:neutralQty:avgQty:outcomes:salesPerDay:hoursWatched (copper per unit, -1 unknown)\n"
+			"region:neutralMin:neutralQty:avgQty:outcomes:salesPerDay:hoursWatched:saleHours:saleDays:medianSale"
+			" (copper per unit, -1 unknown)\n"
+			"-- Rates a day use at least 24 hours watched. saleHours: hourly snapshots with a sale (7 days).\n"
+			"-- medianSale: the middle price of separate sales (7 days). sales: those prices, oldest first.\n"
 			"-- sellChance: share of units that sold before their auction ran out, pulled toward the house average\n"
 			"-- while outcomes (units seen sold or expired) are few. salesPerDay counts separate purchases, not units.\n")
 		f.write(f'FlipBoardData = {{ v = {VERSION}, ruleset = {ruleset}, house = {house}, neutral = {neutral}, '
@@ -410,7 +437,7 @@ def main():
 				avg_min = int((r[10] if len(r) > 10 else r[1]) / n) if n else 0
 				sales = r[11] if len(r) > 11 else r[4]
 				parts.append(f"{r[0]}:{r[3]}:{avg_min}:{int(r[9] / n) if n else 0}:{n}:{r[4]}:{r[5]}:"
-					f"{hist['hours'].get(str(r[0]), 0)}:{r[8]}:{sales}")
+					f"{hist['hours'].get(str(r[0]), 0)}:{r[8]}:{sales}:{r[12] if len(r) > 12 else (1 if sales else 0)}")
 			if parts:
 				day_lines.append(f'[{k}]="{"|".join(parts)}",')
 		f.write("\n".join(day_lines))
@@ -426,6 +453,9 @@ def main():
 			if sum(1 for v in vals if v != "-1") >= 2:
 				hour_lines.append(f'[{item}]="{":".join(vals)}",')
 		f.write("\n".join(hour_lines))
+		f.write("\n},\n")
+		f.write("sales = {\n")
+		f.write("\n".join(f'[{k}]="{":".join(str(e[1]) for e in v)}",' for k, v in hist.get("sp", {}).items() if v))
 		f.write("\n} }\n")
 	os.replace(tmp, os.path.join(addon, "Data.lua"))
 
