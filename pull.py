@@ -38,6 +38,29 @@ def snapshot_of(text):
 	return int(m.group(1)) if m else 0
 
 
+GH = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "GitHub CLI", "gh.exe")
+STALE = 30 * 60  # GitHub's timer runs every 15 min when it works; a cloud commit older than this means it skipped
+
+
+def kick_if_stale():
+	"""GitHub's scheduled runs can lag or stop (new repos, busy times). While this PC is on, start a cloud run by hand
+	when the newest cloud data is over 30 minutes old. The cloud still does the work; this only presses its button."""
+	try:
+		age = time.time() - int(git("log", "-1", "--format=%ct", "FETCH_HEAD").strip())
+	except Exception:
+		return
+	if age < STALE or not os.path.exists(GH):
+		return
+	with open(os.path.join(HERE, "config.json"), encoding="utf-8") as f:
+		repo = json.load(f).get("cloud_repo", "")
+	m = re.search(r"github\.com[/:]([^/]+/[^/.]+)", repo)
+	if not m:
+		return
+	flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+	r = subprocess.run([GH, "workflow", "run", "feed.yml", "-R", m.group(1)], capture_output=True, creationflags=flags)
+	print(f"cloud data {int(age // 60)} min old: started a cloud run{'' if r.returncode == 0 else ' (failed: ' + r.stderr.decode('utf-8', 'replace').strip() + ')'}.", end=" ")
+
+
 def main():
 	log_setup()
 	with open(os.path.join(HERE, "config.json"), encoding="utf-8") as f:
@@ -51,6 +74,7 @@ def main():
 		git("init", "--quiet")
 		git("remote", "add", "origin", repo)
 	git("fetch", "--quiet", "--depth", "1", "origin", "data")
+	kick_if_stale()
 	files = {name: git("show", f"FETCH_HEAD:out/FlipBoardData/{name}", binary=True) for name in FILES}
 	new_snap = snapshot_of(files["Data.lua"].decode("utf-8", "replace"))
 	addon = os.path.join(out_dir, "FlipBoardData")
