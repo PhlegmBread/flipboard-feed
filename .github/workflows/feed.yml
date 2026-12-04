@@ -1,0 +1,52 @@
+# Runs fetch.py in the cloud so no hourly snapshot is missed while the PC sleeps.
+# Blizzard publishes a new auction snapshot about once an hour (around :17). GitHub's timer often runs late,
+# so this checks every 15 minutes; fetch.py does nothing when the snapshot has not changed.
+# State (sales history, the last book) lives in the "data" branch, replaced by one fresh commit each time so the
+# repository never grows. The PC downloads data/out/FlipBoardData/Data.lua from it (pull.py).
+name: hourly feed
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: feed
+  cancel-in-progress: false
+jobs:
+  feed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the saved state
+        run: |
+          if git ls-remote --exit-code --heads origin data >/dev/null; then
+            git clone --quiet --depth 1 --branch data "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
+          else
+            mkdir data
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch the auction house
+        env:
+          BNET_CLIENT_ID: ${{ secrets.BNET_CLIENT_ID }}
+          BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
+          FEED_DATA_DIR: ${{ github.workspace }}/data
+          FEED_OUTPUT_DIR: ${{ github.workspace }}/data/out
+          FEED_ARCHIVE_DAYS: "0.1"
+        run: python fetch.py
+      - name: Save the state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd data
+          if [ -d .git ] && [ -z "$(git status --porcelain)" ]; then echo "Nothing new."; exit 0; fi
+          rm -rf .git
+          git init --quiet --initial-branch data
+          git add -A
+          git -c user.name="feed" -c user.email="feed@users.noreply.github.com" commit --quiet -m "feed $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push --quiet --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data

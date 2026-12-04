@@ -1,0 +1,9 @@
+# Never commit the Battle.net secret.
+config.json
+state/
+archive/
+out/
+probe_out/
+cloud/
+feed.log
+__pycache__/

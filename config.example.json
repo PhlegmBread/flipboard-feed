@@ -1,0 +1,6 @@
+{
+  "client_id": "paste your Battle.net client ID here",
+  "client_secret": "paste your Battle.net client secret here",
+  "region": "eu",
+  "locale": "en_GB"
+}
