@@ -38,3 +38,11 @@ The fetch writes to `out\FlipBoardData` by default. For the game to see it witho
 ```powershell
 schtasks /Create /TN "FlipBoardFeed" /SC HOURLY /ST 00:25 /TR "python \"D:\AI Games\Wow\FlipBoardFeed\fetch.py\""
 ```
+
+## Running in the cloud
+
+This repository runs `fetch.py` on GitHub Actions (`.github/workflows/feed.yml`) every 15 minutes, so no hourly
+snapshot is missed while the PC sleeps. The Battle.net client ID and secret are repository secrets
+(`BNET_CLIENT_ID`, `BNET_CLIENT_SECRET`). History, the last book and the finished `FlipBoardData` addon live in the
+`data` branch, replaced by a single commit each run. On the PC, the scheduled task runs `pull.py`, which fetches that
+branch and copies `out/FlipBoardData` into the game's AddOns folder when the snapshot is newer.
