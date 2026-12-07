@@ -35,6 +35,7 @@ import sys
 import time
 from email.utils import parsedate_to_datetime
 
+import gaptest
 import probe
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -165,7 +166,7 @@ def diff(prev, cur):
 	def row(item):
 		r = out.get(item)
 		if r is None:
-			r = out[item] = [0, 0, 0, 0, 0, 0, []]  # [6]: price each of every separate sale
+			r = out[item] = [0, 0, 0, 0, 0, 0, [], []]  # [6]: price each of every separate sale, [7]: [price, units]
 		return r
 
 	for (item, var), ls in groups.items():
@@ -182,6 +183,7 @@ def diff(prev, cur):
 					r[1] += (q - now[3]) * price
 					r[5] += 1
 					r[6].append(price)
+					r[7].append([price, q - now[3]])
 				continue
 			at_bottom = cheapest_survivor is None or cheapest_survivor >= price * SAME_PRICE
 			if at_bottom and tl >= CANT_EXPIRE:
@@ -208,6 +210,7 @@ def diff(prev, cur):
 				r[1] += take * price
 				r[5] += 1
 				r[6].append(price)
+				r[7].append([price, take])
 				left -= take
 			if reposted:
 				r[3] += min(reposted, sum(q for _, q in candidates))
@@ -373,6 +376,7 @@ def main():
 				all_s += r[4]
 				all_e += r[6]
 	house_chance = all_s / (all_s + all_e) if all_s + all_e else 0.55
+	metrics = {}  # per item, for the gap paper test (gaptest.py)
 	for item in sorted(set(stats) | {int(k) for k in sold24}):
 		mn, mkt, q, n = stats.get(item, [-1, -1, 0, 0])
 		rows = [r for r in items.get(str(item), []) if r[0] > day - 7]
@@ -401,10 +405,22 @@ def main():
 		reg = sorted(region.get(item, []))
 		reg_price = reg[len(reg) // 2] if reg else -1
 		nm = neutral_stats.get(item)
+		if hours7:
+			metrics[item] = {"per_day": per_day, "new_day": new_day, "chance": chance, "sale_hours": sale_hours,
+				"sales7": sales7, "sp": sp, "med": med_sale if med_sale > 0 else None}
 		lines.append(f'[{item}]="{mn}:{mkt}:{q}:{n}:{sold24.get(str(item), 0)}:{avg7}:{per_day}:{len(mrows)}:'
 			f'{paid}:{chance}:{new_day}:{reg_price}:{nm[0] if nm else -1}:{nm[2] if nm else 0}:{avgq}:'
 			f'{outcomes}:{sales_day}:{hours7}:{sale_hours}:{sale_days}:{med_sale}",')
 	hours_total = sum(hist["hours"].values())
+
+	# Gap paper test (gaptest.py): call gaps on this book, follow earlier calls through this hour's sales.
+	gt_path = os.path.join(STATE, "gaptest.json.gz")
+	gt = load_json(gt_path, {})
+	if fresh:
+		gt = gaptest.step(gt, cur, snap, moves, metrics, int(cfg.get("gap_budget", 50000)))
+		save_json(gt_path, gt)
+	gt_sum, gt_recent = gaptest.summary(gt), gaptest.recent(gt)
+
 	addon = os.path.join(out_dir, "FlipBoardData")
 	os.makedirs(addon, exist_ok=True)
 	with open(os.path.join(addon, "FlipBoardData.toc"), "w", encoding="utf-8", newline="\n") as f:
@@ -458,7 +474,14 @@ def main():
 		f.write("\n},\n")
 		f.write("sales = {\n")
 		f.write("\n".join(f'[{k}]="{":".join(str(e[1]) for e in v)}",' for k, v in hist.get("sp", {}).items() if v))
-		f.write("\n} }\n")
+		f.write("\n},\n")
+		# Gap paper test, run here every hour (gaptest.py). Per Style, last 7 days:
+		# "closed:soldOut:unitsSold:units:paperProfit:cost:open"; gapCalls: newest closed calls
+		# "item:style:qty:top:sellAt:sold:paperProfit:calledAt".
+		f.write("gapTest = { budget = " + str(int(cfg.get("gap_budget", 50000))) + ", "
+			+ ", ".join(f'{k} = "{v}"' for k, v in gt_sum.items()) + " },\n")
+		f.write("gapCalls = {" + ",".join(f'"{c}"' for c in gt_recent) + "},\n")
+		f.write("}\n")
 	os.replace(tmp, os.path.join(addon, "Data.lua"))
 
 	tot = [sum(m[i] for m in moves.values()) for i in range(5)] if moves else [0] * 5
