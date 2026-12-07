@@ -414,12 +414,17 @@ def main():
 	hours_total = sum(hist["hours"].values())
 
 	# Gap paper test (gaptest.py): call gaps on this book, follow earlier calls through this hour's sales.
-	gt_path = os.path.join(STATE, "gaptest.json.gz")
-	gt = load_json(gt_path, {})
-	if fresh:
-		gt = gaptest.step(gt, cur, snap, moves, metrics, int(cfg.get("gap_budget", 50000)))
-		save_json(gt_path, gt)
-	gt_sum, gt_recent = gaptest.summary(gt), gaptest.recent(gt)
+	# Never lets the price feed itself fail: an error here is printed and the test skipped this hour.
+	gt_sum, gt_recent = {}, []
+	try:
+		gt_path = os.path.join(STATE, "gaptest.json.gz")
+		gt = load_json(gt_path, {})
+		if fresh:
+			gt = gaptest.step(gt, cur, snap, moves, metrics, int(cfg.get("gap_budget", 50000)))
+			save_json(gt_path, gt)
+		gt_sum, gt_recent = gaptest.summary(gt), gaptest.recent(gt)
+	except Exception as e:  # noqa: BLE001
+		print(f"Gap test skipped: {e!r}", end=" ")
 
 	addon = os.path.join(out_dir, "FlipBoardData")
 	os.makedirs(addon, exist_ok=True)
