@@ -420,7 +420,7 @@ def main():
 		gt_path = os.path.join(STATE, "gaptest.json.gz")
 		gt = load_json(gt_path, {})
 		if fresh:
-			gt = gaptest.step(gt, cur, snap, moves, metrics, int(cfg.get("gap_budget", 50000)))
+			gt = gaptest.step(gt, cur, snap, moves, metrics, cfg.get("gap_budget"))  # None = no budget limit
 			save_json(gt_path, gt)
 		gt_sum, gt_recent = gaptest.summary(gt), gaptest.recent(gt)
 	except Exception as e:  # noqa: BLE001
@@ -483,7 +483,7 @@ def main():
 		# Gap paper test, run here every hour (gaptest.py). Per Style, last 7 days:
 		# "closed:soldOut:unitsSold:units:paperProfit:cost:open"; gapCalls: newest closed calls
 		# "item:style:qty:top:sellAt:sold:paperProfit:calledAt".
-		f.write("gapTest = { budget = " + str(int(cfg.get("gap_budget", 50000))) + ", "
+		f.write("gapTest = { budget = " + str(int(cfg.get("gap_budget") or 0)) + ", "
 			+ ", ".join(f'{k} = "{v}"' for k, v in gt_sum.items()) + " },\n")
 		f.write("gapCalls = {" + ",".join(f'"{c}"' for c in gt_recent) + "},\n")
 		f.write("}\n")

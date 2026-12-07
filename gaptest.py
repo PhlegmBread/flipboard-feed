@@ -20,15 +20,23 @@ STYLES = {           # Gap.STYLES
 	"bold": {"roi": 0.12, "hours": 24, "chance": 10, "profitMul": 0.3, "minRate": 1},
 }
 KEEP_DAYS = 7
+MIN_PROFIT = 1000    # 10s: FlipBoard's automatic minimum for small budgets, x the Style's share below
+# Results are split by what the gap costs to buy, so it shows which sizes pay (no budget limit in the test).
+BRACKETS = [("small", 5 * 10000), ("mid", 50 * 10000), ("big", None)]  # up to 5g, 5-50g, over 50g
 
 
-def min_profit(budget, style):
-	# FlipBoard's automatic minimum profit (0.5% of budget, 10s..5g) x the Style's share, at least 3s.
-	base = min(max(round(budget * 0.005), 1000), 50000)
-	return max(300, int(base * STYLES[style]["profitMul"]))
+def min_profit(style):
+	# FlipBoard's minimum profit for a small budget (10s) x the Style's share, at least 3s.
+	return max(300, int(MIN_PROFIT * STYLES[style]["profitMul"]))
 
 
-def judge(levels, m, style, budget):
+def bracket(cost):
+	for name, top in BRACKETS:
+		if top is None or cost <= top:
+			return name
+
+
+def judge(levels, m, style, budget=None):
 	"""levels: [(price, units)] cheapest first. m: the item's feed numbers. -> call dict or None."""
 	st = STYLES[style]
 	rate, sp = m["per_day"], m["sp"]
@@ -48,7 +56,7 @@ def judge(levels, m, style, budget):
 	for i, (p, q) in enumerate(levels):
 		cum_q += q
 		cum_c += p * q
-		if cum_q > max_q or cum_c > budget:
+		if cum_q > max_q or (budget and cum_c > budget):
 			break
 		wall = levels[i + 1][0] if i + 1 < len(levels) else None
 		sell = min(wall - 1, fair_cap) if wall else fair_cap
@@ -63,7 +71,7 @@ def judge(levels, m, style, budget):
 		profit = cum_q * net - cum_c
 		if not best or profit > best["profit"]:
 			best = {"q": cum_q, "cost": cum_c, "top": p, "sell": sell, "profit": profit, "hrs": hrs}
-	if best and best["profit"] >= min_profit(budget, style):
+	if best and best["profit"] >= min_profit(style):
 		return best
 	return None
 
@@ -119,14 +127,18 @@ def step(state, cur, snap, moves, metrics, budget):
 
 
 def summary(state):
-	"""-> {style: "closed:soldOut:unitsSold:units:paperProfit:cost:open"} over the last KEEP_DAYS days."""
+	"""-> {style: "...", style_small: "...", style_mid: ..., style_big: ...}, each
+	"closed:soldOut:unitsSold:units:paperProfit:cost:open" over the last KEEP_DAYS days."""
 	out = {}
 	for style in STYLES:
-		done = [c for c in state.get("done", []) if c["s"] == style]
-		open_n = sum(1 for c in state.get("open", []) if c["s"] == style)
-		out[style] = ":".join(str(v) for v in (
-			len(done), sum(1 for c in done if c["sold"] >= c["q"]), sum(c["sold"] for c in done),
-			sum(c["q"] for c in done), sum(c["pp"] for c in done), sum(c["cost"] for c in done), open_n))
+		for br in [None] + [b for b, _ in BRACKETS]:
+			def keep(c):
+				return c["s"] == style and (br is None or bracket(c["cost"]) == br)
+			done = [c for c in state.get("done", []) if keep(c)]
+			open_n = sum(1 for c in state.get("open", []) if keep(c))
+			out[style if br is None else f"{style}_{br}"] = ":".join(str(v) for v in (
+				len(done), sum(1 for c in done if c["sold"] >= c["q"]), sum(c["sold"] for c in done),
+				sum(c["q"] for c in done), sum(c["pp"] for c in done), sum(c["cost"] for c in done), open_n))
 	return out
 
 
