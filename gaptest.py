@@ -142,6 +142,18 @@ def summary(state):
 	return out
 
 
+def open_now(state, max_age=7200):
+	"""Open calls made in the last max_age seconds of the newest call, not sold out yet: the gaps most likely still
+	on the auction house. The addon checks these first. "item:style:top:sellAt:calledAt"."""
+	opened = state.get("open", [])
+	if not opened:
+		return []
+	newest = max(c["t"] for c in opened)
+	keep = [c for c in opened if c["t"] >= newest - max_age and c["sold"] < c["q"]]
+	keep.sort(key=lambda c: c["profit"], reverse=True)
+	return [f'{c["i"]}:{c["s"]}:{c["top"]}:{c["sell"]}:{c["t"]}' for c in keep]
+
+
 def recent(state, n=30):
 	"""Newest closed calls: "item:style:qty:top:sellAt:sold:paperProfit:calledAt"."""
 	done = sorted(state.get("done", []), key=lambda c: c["closed"], reverse=True)[:n]

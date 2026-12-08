@@ -415,14 +415,14 @@ def main():
 
 	# Gap paper test (gaptest.py): call gaps on this book, follow earlier calls through this hour's sales.
 	# Never lets the price feed itself fail: an error here is printed and the test skipped this hour.
-	gt_sum, gt_recent = {}, []
+	gt_sum, gt_recent, gt_open = {}, [], []
 	try:
 		gt_path = os.path.join(STATE, "gaptest.json.gz")
 		gt = load_json(gt_path, {})
 		if fresh:
 			gt = gaptest.step(gt, cur, snap, moves, metrics, cfg.get("gap_budget"))  # None = no budget limit
 			save_json(gt_path, gt)
-		gt_sum, gt_recent = gaptest.summary(gt), gaptest.recent(gt)
+		gt_sum, gt_recent, gt_open = gaptest.summary(gt), gaptest.recent(gt), gaptest.open_now(gt)
 	except Exception as e:  # noqa: BLE001
 		print(f"Gap test skipped: {e!r}", end=" ")
 
@@ -486,6 +486,9 @@ def main():
 		f.write("gapTest = { budget = " + str(int(cfg.get("gap_budget") or 0)) + ", "
 			+ ", ".join(f'{k} = "{v}"' for k, v in gt_sum.items()) + " },\n")
 		f.write("gapCalls = {" + ",".join(f'"{c}"' for c in gt_recent) + "},\n")
+		# gapOpen: gaps the test called in the last 2 h and not sold out, best first ("item:style:top:sellAt:calledAt").
+		# The Gaps tab checks these live before anything else.
+		f.write("gapOpen = {" + ",".join(f'"{c}"' for c in gt_open) + "},\n")
 		f.write("}\n")
 	os.replace(tmp, os.path.join(addon, "Data.lua"))
 
