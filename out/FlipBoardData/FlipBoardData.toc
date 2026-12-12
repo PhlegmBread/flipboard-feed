@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: FlipBoard Data
+## Notes: Hourly auction prices from Blizzard's API, written by FlipBoardFeed. Read by FlipBoard.
+## Author: FlipBoardFeed
+## Version: 2
+
+Data.lua
